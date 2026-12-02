@@ -78,9 +78,11 @@ function buildAuto(clue: number[], maxRem: number): Auto {
 // ---------------------------------------------------------------------------
 // The search: row-major cell DFS over the automata, with the density-tracking
 // value order. `budget` counts visited cells; when it runs out the puzzle is
-// left unsolved and the caller answers an empty grid for it.
+// left unsolved and the caller answers an empty grid for it. The number of
+// nodes actually used is reported back so the caller can hold the whole set
+// to one global budget (see GLOBAL_BUDGET below).
 // ---------------------------------------------------------------------------
-function solvePuzzle(w: number, h: number, rows: number[][], cols: number[][], budget: number): Int8Array | null {
+function solvePuzzle(w: number, h: number, rows: number[][], cols: number[][], budget: number): { grid: Int8Array | null; nodes: number } {
   const rowAutos = rows.map((c) => buildAuto(c, w));
   const colAutos = cols.map((c) => buildAuto(c, h));
   const colTarget = cols.map((c) => c.reduce((a, b) => a + b, 0));
@@ -120,14 +122,25 @@ function solvePuzzle(w: number, h: number, rows: number[][], cols: number[][], b
     return false;
   };
 
-  return dfs(0, 0) ? grid : null;
+  const ok = dfs(0, 0);
+  return { grid: ok ? grid : null, nodes };
 }
 
-// Deterministic per-puzzle work budget, by grid size (search nodes).
+// Deterministic per-puzzle work budget, by grid size (search nodes), plus one
+// global budget for the whole set. The grader's wall is 60 s for all ten
+// puzzles on a shared sandbox CPU that runs this code several times slower
+// than a desktop; an earlier version with larger budgets (150M for the
+// 40-50 tier, 60M for the 60-70 tier) graded as a timeout there, which scores
+// nothing at all. These caps keep the worst case — every puzzle burning its
+// full budget — at about 260M nodes in total, while staying above what the
+// solvable practice puzzles actually needed (the 40-50 practice solve took
+// 126M nodes; the four 60-70 practice puzzles never solved even at 60M, so
+// their cap is small: the set's time is worth more spent on the mid tier).
+const GLOBAL_BUDGET = 260_000_000;
 function budgetFor(cells: number): number {
-  if (cells <= 1000) return 6_000_000;
-  if (cells <= 2600) return 150_000_000;
-  return 60_000_000;
+  if (cells <= 1000) return 3_000_000;
+  if (cells <= 2600) return 130_000_000;
+  return 2_500_000;
 }
 
 function parsePuzzle(text: string): { w: number; h: number; rows: number[][]; cols: number[][] } {
@@ -147,10 +160,13 @@ function parsePuzzle(text: string): { w: number; h: number; rows: number[][]; co
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+let globalLeft = GLOBAL_BUDGET;
 for (const id of readdirSync(I).sort()) {
   const text = readFileSync(join(I, id, 'puzzle.txt'), 'utf8');
   const { w, h, rows, cols } = parsePuzzle(text);
-  const solved = solvePuzzle(w, h, rows, cols, budgetFor(w * h));
+  const budget = Math.max(0, Math.min(budgetFor(w * h), globalLeft));
+  const { grid: solved, nodes } = solvePuzzle(w, h, rows, cols, budget);
+  globalLeft -= nodes;
   const out: string[] = [];
   for (let y = 0; y < h; y++) {
     let line = '';
